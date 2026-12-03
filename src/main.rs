@@ -99,6 +99,8 @@ async fn fetch(args: &[String]) -> Result<()> {
 
     let game_version = args[0].as_str();
 
+    println!("Fetching project files for version {game_version}");
+
     let project_versions: Vec<_> = stream::iter(read_projects_from_file("rummage.list").await?)
         .map(async |project| -> Result<(String, Vec<Version>)> {
             let versions = fetch_project_versions(&project, game_version).await?;
@@ -114,7 +116,7 @@ async fn fetch(args: &[String]) -> Result<()> {
         .await?;
     // TODO: Stop, list project statuses and ask whether to continue
     println!(
-        "===========================================\nFound versions for {} projects\n===========================================\n",
+        "\n===========================================\nFound versions for {} projects\n===========================================\n",
         project_versions.len()
     );
     for (project, versions) in project_versions {
@@ -228,10 +230,12 @@ struct SearchRes {
 
 #[derive(serde::Deserialize, Debug)]
 struct Project {
+    #[serde(alias = "id")]
     pub project_id: String,
     pub title: String,
     pub description: String,
     pub downloads: u32,
+    #[serde(alias = "team")]
     pub author: String,
 }
 
