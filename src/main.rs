@@ -3,6 +3,8 @@ use std::io::{BufRead, Write};
 use std::process;
 use std::{env, io::BufReader};
 
+use futures::{StreamExt, TryStreamExt, future, stream};
+
 use crate::{
     error::{Error, Result},
     select::Selectable,
@@ -97,14 +99,26 @@ async fn fetch(args: &[String]) -> Result<()> {
 
     let game_version = args[0].as_str();
 
-    for project in read_projects_from_file("rummage.list").await? {
-        let versions = fetch_project_versions(&project, game_version).await?;
-
-        if versions.is_empty() {
-            println!("Project {project} does not support version {game_version}");
-            continue;
-        }
-
+    let project_versions: Vec<_> = stream::iter(read_projects_from_file("rummage.list").await?)
+        .map(async |project| -> Result<(String, Vec<Version>)> {
+            let versions = fetch_project_versions(&project, game_version).await?;
+            if versions.is_empty() {
+                let project_title = fetch_project(&project).await?.title;
+                println!("Project {project_title} does not support version {game_version}");
+            }
+            Ok((project, versions))
+        })
+        .buffered(8)
+        .try_filter(|(_, vs)| future::ready(!vs.is_empty()))
+        .try_collect()
+        .await?;
+    // TODO: Stop, list project statuses and ask whether to continue
+    println!(
+        "===========================================\nFound versions for {} projects\n===========================================\n",
+        project_versions.len()
+    );
+    for (project, versions) in project_versions {
+        println!("Choose version for {project}");
         let selected_version = select::prompt(&versions)?;
         if selected_version.is_none() {
             return Ok(());
@@ -131,6 +145,18 @@ async fn read_projects_from_file(path: &str) -> Result<Vec<String>> {
             .to_string()
         })
         .collect())
+}
+
+async fn fetch_project(project_id: &str) -> Result<Project> {
+    let client = reqwest::Client::new();
+    Ok(serde_json::from_str(
+        &client
+            .get(format!("https://api.modrinth.com/v2/project/{project_id}"))
+            .send()
+            .await?
+            .text()
+            .await?,
+    )?)
 }
 
 async fn fetch_project_versions(project_id: &str, game_version: &str) -> Result<Vec<Version>> {
@@ -231,12 +257,13 @@ struct PrimaryVersionFile {
 #[derive(serde::Deserialize, Debug)]
 struct Version {
     pub name: String,
+    pub version_number: String,
     pub files: Vec<File>,
 }
 
 impl Selectable for Version {
     fn display_info(&self) -> String {
-        self.name.clone()
+        format!("{} (semver {})", self.name, self.version_number)
     }
 }
 
