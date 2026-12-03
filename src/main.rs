@@ -176,7 +176,6 @@ async fn search(query: &str) -> Result<SearchRes> {
     let response = client
         .get("https://api.modrinth.com/v2/search")
         .query(&[("query", query)])
-        .query(&[("facets", "[[\"versions:26.3\"]]")])
         .query(&[("limit", "10")])
         .send()
         .await?
