@@ -331,7 +331,19 @@ struct Version {
 
 impl Selectable for Version {
     fn display_info(&self) -> String {
-        format!("{} (semver {})", self.name, self.version_number)
+        let version_fmt = match self.version_type {
+            VersionType::Alpha | VersionType::Beta => "\x1b[33m",
+            VersionType::Release => "\x1b[32m",
+        };
+        let version_str = match self.version_type {
+            VersionType::Alpha => "alpha",
+            VersionType::Beta => "beta",
+            VersionType::Release => "release",
+        };
+        format!(
+            "{} ({}{}\x1b[0m, semver {})",
+            self.name, version_fmt, version_str, self.version_number
+        )
     }
 }
 
@@ -355,7 +367,7 @@ impl TryFrom<&Version> for PrimaryVersionFile {
 }
 
 #[derive(serde::Deserialize, Debug, Eq, PartialEq, PartialOrd, Ord, Clone, Copy)]
-#[serde(rename_all="lowercase")]
+#[serde(rename_all = "lowercase")]
 enum VersionType {
     Alpha,
     Beta,
