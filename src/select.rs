@@ -43,13 +43,13 @@ pub fn prompt<T: Selectable>(choices: &[T]) -> Result<Option<&T>> {
         }
     }
 
-    print!("\n\nSelect [<n>] (default: 0), or [c]ancel?\n> ");
+    print!("\n\nSelect [<n>] (default: 0), or [a]bort?\n> ");
     std::io::stdout().flush()?;
     let mut buf = String::new();
     std::io::stdin().read_line(&mut buf)?;
 
     let buf = buf.trim();
-    if buf == "c" {
+    if buf == "a" {
         println!("Aborted.");
         return Ok(None);
     }

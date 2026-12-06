@@ -3,7 +3,7 @@ use std::io::{BufRead, Write};
 use std::process;
 use std::{env, io::BufReader};
 
-use futures::{StreamExt, TryStreamExt, future, stream};
+use futures::{StreamExt, TryStreamExt, stream};
 
 use crate::{
     error::{Error, Result},
@@ -104,24 +104,21 @@ async fn fetch(args: &[String]) -> Result<()> {
     let project_versions: Vec<_> = stream::iter(read_projects_from_file("rummage.list").await?)
         .map(async |project| -> Result<(String, Vec<Version>)> {
             let versions = fetch_project_versions(&project, game_version).await?;
+            let project_title = fetch_project(&project).await?.title;
             if versions.is_empty() {
-                let project_title = fetch_project(&project).await?.title;
                 println!("Project {project_title} does not support version {game_version}");
             }
-            Ok((project, versions))
+            Ok((project_title, versions))
         })
         .buffered(8)
-        .try_filter(|(_, vs)| future::ready(!vs.is_empty()))
         .try_collect()
         .await?;
-    // TODO: Stop, list project statuses and ask whether to continue
-    println!(
-        "\n===========================================\nFound versions for {} projects\n===========================================\n",
-        project_versions.len()
-    );
-    for (project, versions) in project_versions {
+    if list_versions(&project_versions, game_version)?.is_none() {
+        return Ok(());
+    }
+    for (project, versions) in project_versions.iter().filter(|(_, vs)| !vs.is_empty()) {
         println!("Choose version for {project}");
-        let selected_version = select::prompt(&versions)?;
+        let selected_version = select::prompt(versions)?;
         if selected_version.is_none() {
             return Ok(());
         }
@@ -129,6 +126,72 @@ async fn fetch(args: &[String]) -> Result<()> {
         download_version(selected_version.unwrap()).await?;
     }
     Ok(())
+}
+
+fn list_versions(versions: &[(String, Vec<Version>)], game_version: &str) -> Result<Option<()>> {
+    println!("{:\n<2}", "");
+    println!(
+        "╔════{:═<56}╗",
+        format!(" Project support for {} ", game_version)
+    );
+    versions
+        .iter()
+        .map(|(p, vs)| (p, versions_by_type(vs)))
+        .for_each(|(proj, versions)| {
+            let version_state_ansi = match versions.max {
+                Some(VersionType::Alpha) | Some(VersionType::Beta) => "\x1b[33m",
+                Some(VersionType::Release) => "\x1b[32m",
+                None => "\x1b[31m",
+            };
+            println!(
+                "║{}{: >20}    \x1b[90;2m{: <36}\x1b[0m║",
+                version_state_ansi,
+                proj,
+                if versions.max.is_none() {
+                    String::from("No matching versions")
+                } else {
+                    format!(
+                        "{} release, {} beta, {} alpha",
+                        versions.release, versions.beta, versions.alpha
+                    )
+                }
+            )
+        });
+    println!("╚{:═<60}╝", "");
+    println!("{:\n<2}", "");
+
+    print!("[C]ontinue or [a]bort?\n> ");
+    std::io::stdout().flush()?;
+    let mut buf = String::new();
+    std::io::stdin().read_line(&mut buf)?;
+
+    let buf = buf.trim();
+    if buf == "a" {
+        println!("Aborted.");
+        return Ok(None);
+    }
+
+    Ok(Some(()))
+}
+
+fn versions_by_type(versions: &[Version]) -> VersionsByType {
+    let mut res = VersionsByType {
+        max: None,
+        release: 0,
+        beta: 0,
+        alpha: 0,
+    };
+    for version in versions {
+        match version.version_type {
+            VersionType::Alpha => res.alpha += 1,
+            VersionType::Beta => res.beta += 1,
+            VersionType::Release => res.release += 1,
+        }
+        if res.max.is_none() || version.version_type > res.max.unwrap() {
+            res.max = Some(version.version_type);
+        }
+    }
+    res
 }
 
 async fn read_projects_from_file(path: &str) -> Result<Vec<String>> {
@@ -263,6 +326,7 @@ struct Version {
     pub name: String,
     pub version_number: String,
     pub files: Vec<File>,
+    pub version_type: VersionType,
 }
 
 impl Selectable for Version {
@@ -290,9 +354,24 @@ impl TryFrom<&Version> for PrimaryVersionFile {
     }
 }
 
+#[derive(serde::Deserialize, Debug, Eq, PartialEq, PartialOrd, Ord, Clone, Copy)]
+#[serde(rename_all="lowercase")]
+enum VersionType {
+    Alpha,
+    Beta,
+    Release,
+}
+
 #[derive(serde::Deserialize, Debug)]
 struct File {
     pub filename: String,
     pub url: String,
     pub primary: bool,
+}
+
+struct VersionsByType {
+    max: Option<VersionType>,
+    release: usize,
+    beta: usize,
+    alpha: usize,
 }
