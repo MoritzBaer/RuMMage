@@ -244,20 +244,16 @@ async fn fetch_project_versions(project_id: &str, game_version: &str) -> Result<
 async fn download_version(version: &Version) -> Result<()> {
     let file: PrimaryVersionFile = version.try_into()?;
     let client = reqwest::Client::new();
-    OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(file.name.as_str())?
-        .write_all(
-            client
-                .get(file.file_url)
-                .send()
-                .await?
-                .text()
-                .await?
-                .as_bytes(),
-        )?;
+    std::fs::write(
+        &file.name,
+        &client
+            .get(file.file_url)
+            .send()
+            .await?
+            .error_for_status()?
+            .bytes()
+            .await?,
+    )?;
     println!("{}", file.name);
     Ok(())
 }
